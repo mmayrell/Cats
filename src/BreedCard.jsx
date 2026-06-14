@@ -1,7 +1,10 @@
 export default function BreedCard({ breed }) {
   return (
     <article className="breed-card">
-      <h2>{breed.name}</h2>
+      <h2>
+        {breed.name}
+        {breed.hypoallergenic && <span className="badge hypoallergenic">Hypoallergenic</span>}
+      </h2>
       <p className="origin">Origin: {breed.origin}</p>
       <p className="temperament">{breed.temperament}</p>
       <ul className="specs">
@@ -24,6 +27,10 @@ export default function BreedCard({ breed }) {
         <li>
           <span className="label">Grooming</span>
           {breed.groomingEffort}
+        </li>
+        <li>
+          <span className="label">Hypoallergenic</span>
+          {breed.hypoallergenic ? 'Yes' : 'No'}
         </li>
       </ul>
       <p className="fun-fact">
