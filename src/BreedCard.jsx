@@ -14,7 +14,7 @@ export default function BreedCard({ breed }) {
           {breed.weightRange}
         </li>
         <li>
-          <span className="label">Life expectancy</span>
+          <span className="label">Max Age</span>
           {breed.lifeExpectancy}
         </li>
         <li>
