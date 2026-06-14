@@ -6,7 +6,7 @@ export default function BreedCard({ breed }) {
       <p className="temperament">{breed.temperament}</p>
       <ul className="specs">
         <li>
-          <span className="label">Coat</span>
+          <span className="label">Fur</span>
           {breed.coatLength}
         </li>
         <li>
