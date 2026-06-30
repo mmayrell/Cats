@@ -8,7 +8,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node tests/validate-breeds.mjs"
+    "icons": "node scripts/generate-icons.mjs",
+    "test": "node tests/validate-breeds.mjs && node tests/validate-pwa.mjs"
   },
   "dependencies": {
     "react": "^18.3.1",
