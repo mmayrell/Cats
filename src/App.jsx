@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import breedData from "../data/breeds.json";
 import BreedCard from "./BreedCard.jsx";
+import usePwa from "./usePwa.js";
 
 const breeds = [...breedData].sort((a, b) => a.name.localeCompare(b.name));
 
@@ -27,6 +28,7 @@ export default function App() {
   const [search, setSearch] = useState("");
   const [coat, setCoat] = useState("");
   const [energy, setEnergy] = useState("");
+  const { offline, updateReady, applyUpdate } = usePwa();
 
   const visible = useMemo(() => {
     const needle = search.trim().toLowerCase();
@@ -35,6 +37,20 @@ export default function App() {
 
   return (
     <>
+      {updateReady && (
+        <div className="pwa-banner pwa-update" role="alert">
+          <span>A new version of Wiskerpedia is available.</span>
+          <button type="button" onClick={applyUpdate}>
+            Refresh
+          </button>
+        </div>
+      )}
+      {offline && (
+        <div className="pwa-banner pwa-offline" role="status">
+          You’re offline — showing saved breeds.
+        </div>
+      )}
+
       <header className="site-header">
         <div className="wrap">
           <h1>🐾 Wiskerpedia</h1>
