@@ -28,8 +28,13 @@ jobs:
         run: |
           git config user.name "ScopeLoop Agent"
           git config user.email "agent@scopeloop.ai"
+          git fetch origin "$SL_BASE" || true
           git fetch origin "$SL_BRANCH" || true
-          git checkout "$SL_BRANCH" 2>/dev/null || git checkout -b "$SL_BRANCH"
+          # Resume the existing work branch if present, else cut a fresh one from the target base
+          # ($SL_BASE) so the PR diffs against — and merges back into — the configured branch.
+          git checkout "$SL_BRANCH" 2>/dev/null \
+            || git checkout -b "$SL_BRANCH" "origin/$SL_BASE" 2>/dev/null \
+            || git checkout -b "$SL_BRANCH"
           mkdir -p .scopeloop
           printf '%s' "$SL_WORK_ORDER_B64" | base64 -d > .scopeloop/work-order.md
       - name: Run Claude Code
@@ -37,7 +42,35 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           npm install -g @anthropic-ai/claude-code
-          claude -p "Read .scopeloop/work-order.md and implement the requested change directly in this repository. Follow existing conventions and make all necessary edits." --permission-mode bypassPermissions || true
+          # --output-format json prints a final result object (token usage + cost) to stdout while
+          # still making the edits. Capture it so the build's Claude tokens reach Org API Usage.
+          claude -p "Read .scopeloop/work-order.md and implement the requested change directly in this repository. Follow existing conventions and make all necessary edits." --permission-mode bypassPermissions --output-format json > /tmp/sl-cc.json 2>/dev/null || true
+          if [ -s /tmp/sl-cc.json ]; then
+            IN=$(jq '((.usage.input_tokens // 0) + (.usage.cache_read_input_tokens // 0) + (.usage.cache_creation_input_tokens // 0))' /tmp/sl-cc.json 2>/dev/null || echo 0)
+            OUT=$(jq '(.usage.output_tokens // 0)' /tmp/sl-cc.json 2>/dev/null || echo 0)
+            MODEL=$(jq -r '((.modelUsage // {}) | keys[0]) // .model // ""' /tmp/sl-cc.json 2>/dev/null || echo "")
+            jq -n --argjson i "${IN:-0}" --argjson o "${OUT:-0}" --arg m "$MODEL" '{inputTokens:$i,outputTokens:$o,model:$m}' > /tmp/sl-usage.json 2>/dev/null || true
+          fi
+      - name: Verify acceptance tests
+        run: |
+          # Closed-loop verification: the agent writes the project's test command to
+          # .scopeloop/verify.sh. Run it here — the EXIT CODE is the authoritative pass/fail (not the
+          # agent's prose). The verdict rides back in the result callback and ScopeLoop gates the
+          # merge on it. Tolerant of a missing script (older runs / nothing to test).
+          if [ -f .scopeloop/verify.sh ]; then
+            echo "Running .scopeloop/verify.sh"
+            set +e
+            bash .scopeloop/verify.sh > /tmp/sl-verify.log 2>&1
+            RC=$?
+            set -e
+            TAIL=$(tail -c 4000 /tmp/sl-verify.log)
+            if [ "$RC" -eq 0 ]; then PASSED=true; HEAD="Acceptance tests passed."; else PASSED=false; HEAD="Acceptance tests failed (exit $RC)."; fi
+            jq -n --argjson passed "$PASSED" --arg head "$HEAD" --arg tail "$TAIL" \
+              '{testsRan:true, testsPassed:$passed, testSummary:($head + "\n" + $tail)}' > /tmp/sl-verify.json
+          else
+            echo "No .scopeloop/verify.sh — acceptance tests not run."
+            printf '{"testsRan":false}' > /tmp/sl-verify.json
+          fi
       - name: Report result, commit, and open PR
         env:
           GH_TOKEN: ${{ secrets.SCOPELOOP_GH_TOKEN }}
@@ -87,6 +120,16 @@ jobs:
             gh pr view "$SL_BRANCH" >/dev/null 2>&1 || \
               gh pr create --title "ScopeLoop: $SL_TITLE" --body "Automated delivery run $SL_RUN_ID from ScopeLoop." --base "$SL_BASE" --head "$SL_BRANCH" || \
               downgrade "The branch was pushed but the pull request could not be created. Check the Actions log."
+          fi
+          # Fold the captured token usage into the result body so it's metered on the callback.
+          if [ -f /tmp/sl-usage.json ]; then
+            jq -s '.[0] * .[1]' /tmp/sl-result.json /tmp/sl-usage.json > /tmp/sl-result.merged.json 2>/dev/null \
+              && mv /tmp/sl-result.merged.json /tmp/sl-result.json || true
+          fi
+          # Fold the acceptance-test verdict (testsRan/testsPassed/testSummary) into the result body.
+          if [ -f /tmp/sl-verify.json ]; then
+            jq -s '.[0] * .[1]' /tmp/sl-result.json /tmp/sl-verify.json > /tmp/sl-result.merged.json 2>/dev/null \
+              && mv /tmp/sl-result.merged.json /tmp/sl-result.json || true
           fi
           # Report the structured result back to ScopeLoop.
           if [ -n "$SL_API" ] && [ -n "$SL_RUN_TOKEN" ]; then
