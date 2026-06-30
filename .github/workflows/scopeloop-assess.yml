@@ -28,14 +28,26 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           npm install -g @anthropic-ai/claude-code
-          claude -p "Read .scopeloop/work-order.md and follow it exactly. This is a READ-ONLY assessment: do not modify, create, or delete any repository files except .scopeloop/assessment.json. Inspect the code and write .scopeloop/assessment.json as specified." --permission-mode bypassPermissions || true
+          claude -p "Read .scopeloop/work-order.md and follow it exactly. This is a READ-ONLY assessment: do not modify, create, or delete any repository files except .scopeloop/assessment.json. Inspect the code and write .scopeloop/assessment.json as specified." --permission-mode bypassPermissions --output-format json > /tmp/sl-cc.json 2>/dev/null || true
+          if [ -s /tmp/sl-cc.json ]; then
+            IN=$(jq '((.usage.input_tokens // 0) + (.usage.cache_read_input_tokens // 0) + (.usage.cache_creation_input_tokens // 0))' /tmp/sl-cc.json 2>/dev/null || echo 0)
+            OUT=$(jq '(.usage.output_tokens // 0)' /tmp/sl-cc.json 2>/dev/null || echo 0)
+            MODEL=$(jq -r '((.modelUsage // {}) | keys[0]) // .model // ""' /tmp/sl-cc.json 2>/dev/null || echo "")
+            jq -n --argjson i "${IN:-0}" --argjson o "${OUT:-0}" --arg m "$MODEL" '{inputTokens:$i,outputTokens:$o,model:$m}' > /tmp/sl-usage.json 2>/dev/null || true
+          fi
       - name: Report assessment
         run: |
           if [ ! -f .scopeloop/assessment.json ]; then
             printf '{"summary":"The assessment agent produced no output. Check the Actions log.","assessments":[]}' > .scopeloop/assessment.json
           fi
+          cp .scopeloop/assessment.json /tmp/sl-assessment.json
+          # Fold the captured token usage in so the assessment run's Claude tokens are metered.
+          if [ -f /tmp/sl-usage.json ]; then
+            jq -s '.[0] * .[1]' /tmp/sl-assessment.json /tmp/sl-usage.json > /tmp/sl-assessment.merged.json 2>/dev/null \
+              && mv /tmp/sl-assessment.merged.json /tmp/sl-assessment.json || true
+          fi
           if [ -n "$SL_API" ] && [ -n "$SL_RUN_TOKEN" ]; then
             curl -s -X POST "$SL_API/api/pipeline/runs/$SL_RUN_ID/assessment-result" \
               -H "X-ScopeLoop-Token: $SL_RUN_TOKEN" -H "Content-Type: application/json" \
-              --data @.scopeloop/assessment.json || true
+              --data @/tmp/sl-assessment.json || true
           fi
